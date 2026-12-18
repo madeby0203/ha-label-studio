@@ -248,6 +248,11 @@ dialog .subheader{margin-top:24px}
 .offsets input{width:72px;font:inherit;font-size:14px;color:var(--text);background:var(--fill);border:0;border-bottom:1px solid var(--line);border-radius:4px 4px 0 0;padding:6px 8px;text-align:right}
 .offsets input:focus{outline:0;border-bottom:2px solid var(--primary)}
 .check.disabled{opacity:.5;cursor:default}
+#batch-dialog{width:min(760px,calc(100% - 32px))}
+.batch-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-top:16px}
+.batch-item{margin:0;padding:8px;border:1px solid var(--divider);border-radius:8px;font-size:13px;color:var(--text-2)}
+.batch-item img{display:block;width:100%;height:auto;background:#fff}
+.batch-item.error{border-color:var(--error);color:var(--error)}
 
 /* Toast, like ha-toast */
 .toast{position:fixed;left:50%;bottom:16px;transform:translate(-50%,calc(100% + 32px));background:#323232;color:#fff;
@@ -353,6 +358,7 @@ dialog .subheader{margin-top:24px}
       </div>
       <div class="card-actions">
         <button class="button" type="button" onclick="saveTemplate()"><span class="mdi">&#xF0193;</span>Save as template</button>
+        <button class="button" type="button" onclick="openBatch()"><span class="mdi">&#xF0279;</span>Print a list</button>
         <button class="button filled" id="print-btn" type="button" onclick="printLabel()"><span class="mdi">&#xF042A;</span><span>Print</span></button>
       </div>
     </section>
@@ -399,6 +405,20 @@ dialog .subheader{margin-top:24px}
     <div class="dialog-actions">
       <button class="button" type="button" onclick="$('template-dialog').close()">Cancel</button>
       <button class="button" type="submit">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="batch-dialog">
+  <form method="dialog">
+    <h2>Print a list</h2>
+    <p class="hint">One label per row, in the design shown now (load a template first). A CSV file needs the column names on its first line; a vCard file exported from Contacts gives Name, Street, City and Country. Put <code>{Column}</code> in the text, QR code or icon to place a value there; without any, each row's values fill the text, one per line.</p>
+    <label class="field"><span class="label">CSV or vCard file</span><input id="batch-file" type="file" accept=".csv,.txt,.tsv,.vcf,text/csv,text/vcard" onchange="loadBatch()"></label>
+    <p class="hint" id="batch-info"></p>
+    <div class="batch-grid" id="batch-grid"></div>
+    <div class="dialog-actions">
+      <button class="button" type="button" onclick="$('batch-dialog').close()">Cancel</button>
+      <button class="button filled" type="button" id="batch-print" onclick="printBatch()" disabled><span class="mdi">&#xF042A;</span><span>Print</span></button>
     </div>
   </form>
 </dialog>
@@ -635,6 +655,73 @@ async function printLabel() {
     toast('Print failed: ' + e.message, true);
   } finally {
     btn.disabled = false; label.textContent = 'Print';
+  }
+}
+
+// Batches: a CSV or vCard list, one label per row
+
+let batchBody = null, batchSeq = 0;
+function openBatch() {
+  batchBody = null;
+  $('batch-file').value = '';
+  $('batch-info').textContent = '';
+  $('batch-grid').replaceChildren();
+  setBatchButton(0, false);
+  $('batch-dialog').showModal();
+}
+function setBatchButton(count, enabled) {
+  const btn = $('batch-print');
+  btn.disabled = !enabled;
+  btn.lastElementChild.textContent = count ? `Print ${count} label${count === 1 ? '' : 's'}` : 'Print';
+}
+async function loadBatch() {
+  const file = $('batch-file').files[0];
+  const seq = ++batchSeq;
+  $('batch-grid').replaceChildren();
+  setBatchButton(0, false);
+  if (!file) return;
+  batchBody = {label: value(), source: await file.text(), filename: file.name};
+  const r = await post('api/batch', batchBody);
+  const result = await r.json().catch(() => ({}));
+  if (seq !== batchSeq) return;
+  if (!r.ok) { $('batch-info').textContent = result.message || 'Could not read the list'; return; }
+  $('batch-info').textContent = `${result.labels.length} rows · columns: ${result.columns.join(', ')}`;
+  const items = result.labels.map((label, i) => {
+    const item = document.createElement('figure');
+    item.className = 'batch-item';
+    item.append(new Image(), Object.assign(document.createElement('figcaption'), {textContent: `Row ${i + 1}`}));
+    return item;
+  });
+  $('batch-grid').replaceChildren(...items);
+  let failed = 0;
+  // One at a time: the renderer is the slow part, and rows appear in order.
+  for (const [i, label] of result.labels.entries()) {
+    const p = await post('api/preview', label);
+    if (seq !== batchSeq) return;
+    if (p.ok) {
+      items[i].firstChild.src = URL.createObjectURL(await p.blob());
+    } else {
+      failed++;
+      items[i].classList.add('error');
+      items[i].lastChild.textContent = `Row ${i + 1}: ${(await p.json().catch(() => ({}))).message || 'cannot be drawn'}`;
+    }
+  }
+  if (failed) $('batch-info').textContent += ` · ${failed} row${failed === 1 ? '' : 's'} cannot be printed; fix the list or the design`;
+  setBatchButton(result.labels.length, !failed);
+}
+async function printBatch() {
+  if (!batchBody) return;
+  const btn = $('batch-print');
+  btn.disabled = true; btn.lastElementChild.textContent = 'Printing…';
+  try {
+    const r = await post('api/batch/print', batchBody);
+    const result = await r.json().catch(() => ({}));
+    toast(result.message || (r.ok ? 'Sent to printer' : 'Print failed'), !r.ok);
+    if (r.ok) $('batch-dialog').close();
+  } catch (e) {
+    toast('Print failed: ' + e.message, true);
+  } finally {
+    setBatchButton($('batch-grid').children.length, true);
   }
 }
 

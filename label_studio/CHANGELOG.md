@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0
+
+- Print a list: one label per row of a CSV or vCard file (a Contacts group export), with `{Column}` placeholders, a preview of every label and one print run in row order. Nothing prints while a row cannot be drawn.
+
 ## 1.1.1
 
 - The tagged layout's title is set in Bricolage Grotesque Bold, as in the design (was Figtree Black).
