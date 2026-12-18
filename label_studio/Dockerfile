@@ -19,7 +19,7 @@ RUN mkdir -p /usr/share/mdi \
 
 COPY requirements.txt .
 RUN pip3 install --no-cache-dir --break-system-packages -r requirements.txt
-COPY label_renderer.py printer.py app.py ha.py mqtt_bridge.py print_server.py render_png.py ./
+COPY label_renderer.py printer.py app.py batch.py ha.py mqtt_bridge.py print_server.py render_png.py ./
 # Mode 0700 makes CUPS run the backend as root, which it needs for the USB device.
 COPY cups-backend-dymo /usr/lib/cups/backend/dymo
 RUN chmod 0700 /usr/lib/cups/backend/dymo
