@@ -52,6 +52,17 @@ All 55 labels of DYMO's LabelWriter 400/450 driver are available. Under **Printe
 
 Corrections apply to everything this app prints: the Print button, Home Assistant buttons and automations. The preview keeps showing the label as designed. Jobs from computers on the network are converted by DYMO's own driver and do not get the correction.
 
+## Printing a list
+
+**Print a list** prints one label per row of a file, in the design shown on the label screen (load a template first to use it). Use it for a stack of envelopes or a set of storage labels.
+
+- **CSV:** the first line holds the column names; commas, semicolons and tabs all work, so exports from Excel, Numbers and Google Sheets can be used as they are.
+- **vCard:** export a group from Contacts (select the group, then File > Export > Export vCard). Each contact gives the columns Name, Street, City (postcode and town) and Country; the home address is used when a contact has more than one.
+
+Put `{Column}` in the text, the QR code or the icon to place a value there, for example `{Name}` on the first line and `{Street}` on the second. A line left empty by a placeholder is dropped, so a missing country leaves no gap. Without any placeholder, each row's values fill the text, one per line.
+
+The dialog previews every label before printing. If a row cannot be drawn, it is marked and nothing prints; one **Print** sends all labels in row order, each with the number of copies set on the label screen.
+
 ## Templates and Home Assistant buttons
 
 Click **Save as template** to keep a label for later. Templates appear on the label screen, and, when MQTT is set up, each template becomes a button in Home Assistant on the **Label Studio** device, for example `button.label_studio_print_opened`. Pressing it prints the template, with dates and templates filled in at that moment. A **Last print** sensor on the same device shows the result of the latest print from Home Assistant.

@@ -11,6 +11,7 @@ import threading
 
 from flask import Flask, abort, jsonify, render_template, request, send_file
 
+import batch
 import ha
 import print_server
 from label_renderer import DATE_FORMATS, shift_image, DEFAULT_FAVORITES, DEFAULT_LANGUAGE, DEFAULT_LABEL_SIZE, GAP_MM, MARGIN_MM, HYPHENATION_LANGUAGES, LABEL_SIZES, available_fonts, find_font_file, home_icons, mdi_icons, render_request
@@ -227,6 +228,47 @@ def print_template(name: str):
 @app.post("/api/print")
 def print_label():
     return _print_response(request.get_json(silent=True) or {})
+
+
+def _batch_labels() -> tuple[list[str], list[dict]]:
+    body = request.get_json(silent=True) or {}
+    label = body.get("label") or {}
+    if not isinstance(label, dict) or not isinstance(body.get("source"), str):
+        raise ValueError("Send a label and the list's text")
+    return batch.labels(label, body["source"], str(body.get("filename") or ""))
+
+
+@app.post("/api/batch")
+def batch_preview():
+    """The label request for every row of a list; the page previews each one."""
+    try:
+        columns, labels = _batch_labels()
+    except ValueError as exc:
+        return jsonify(ok=False, message=str(exc)), 400
+    return jsonify(ok=True, columns=columns, labels=labels)
+
+
+@app.post("/api/batch/print")
+def batch_print():
+    """Print every row of a list in order, but only when every label renders."""
+    try:
+        _, labels = _batch_labels()
+    except ValueError as exc:
+        return jsonify(ok=False, message=str(exc)), 400
+    errors = []
+    for number, label in enumerate(labels, 1):
+        try:
+            render_request(ha.resolve_templates(label))
+        except (ValueError, TypeError) as exc:
+            errors.append(f"Row {number}: {exc}")
+    if errors:
+        return jsonify(ok=False, message="Nothing printed. " + "; ".join(errors[:5]), errors=errors), 400
+    for number, label in enumerate(labels, 1):
+        try:
+            print_request(label)
+        except (PrinterError, ValueError, TypeError) as exc:
+            return jsonify(ok=False, message=f"Stopped at row {number} of {len(labels)}: {exc}", printed=number - 1), 500
+    return jsonify(ok=True, message=f"Printed {len(labels)} labels", printed=len(labels))
 
 
 def _print_response(payload: dict):
