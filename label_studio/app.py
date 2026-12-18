@@ -156,6 +156,8 @@ def status():
         mqtt=bridge is not None,
         mqtt_connected=bool(bridge and bridge.connected),
         print_server=network_printer.status,
+        # The page shows its Home Assistant hints (templates, MQTT buttons) only inside Home Assistant.
+        home_assistant=ha.supervisor_token() is not None,
     )
 
 
@@ -175,7 +177,9 @@ def mdi_font():
 
 
 # Web fonts for the interface; Home Assistant's own font files are not reachable from the page.
-WEB_FONTS = {"roboto-400": "Roboto-Regular.ttf", "roboto-500": "Roboto-Medium.ttf", "roboto-700": "Roboto-Bold.ttf"}
+WEB_FONTS = {"roboto-400": "Roboto-Regular.ttf", "roboto-500": "Roboto-Medium.ttf", "roboto-700": "Roboto-Bold.ttf",
+             # The interface face, a variable font in two subsets (fonts/OFL-hanken-grotesk.txt).
+             "hanken-latin": "hanken-grotesk-latin.woff2", "hanken-latin-ext": "hanken-grotesk-latin-ext.woff2"}
 
 
 @app.get("/webfont/<name>")
@@ -183,7 +187,7 @@ def web_font(name: str):
     path = find_font_file(WEB_FONTS[name]) if name in WEB_FONTS else None
     if not path:
         abort(404)
-    return send_file(path, mimetype="font/ttf", max_age=86400)
+    return send_file(path, mimetype="font/woff2" if path.suffix == ".woff2" else "font/ttf", max_age=86400)
 
 
 @app.post("/api/preview")

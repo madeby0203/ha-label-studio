@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+
+- New look, after Dutch station signage: the label sits on a white sign panel with a yellow edge, every icon in its own square tile, NS blue for the band and selection, yellow only on Print. Hanken Grotesk is bundled with the app (no fonts from the internet).
+- On a phone the label stays in view while you edit, with the copies stepper and Print at the bottom; the settings sit in tabs (Text, Image, Date, Layout); dialogs open as sheets from the bottom. On a wide screen the label is on the left and the controls on the right. Dark mode follows the system.
+- An empty label asks for a word; Print answers on the button (Printing…, Printed).
+- Home Assistant hints (templates, MQTT buttons) only show inside Home Assistant; `/api/status` reports `home_assistant`.
+
 ## 1.2.0
 
 - Print a list: one label per row of a CSV or vCard file (a Contacts group export), with `{Column}` placeholders, a preview of every label and one print run in row order. Nothing prints while a row cannot be drawn.
