@@ -706,6 +706,298 @@ def render_tagged(
     return image
 
 
+# The Christmas layout: a name, made as large as fits, with an optional "from" line below it,
+# framed by one of a few drawn designs. Meant for gift tags: type a
+# list of names and print one label each.
+CHRISTMAS_DESIGNS = {
+    "holly": "Gift tag with holly",
+    "snow": "Snowflakes",
+    "tree": "Christmas tree",
+    "bauble": "Bauble",
+    "banner": "Festive banner",
+}
+DEFAULT_CHRISTMAS_DESIGN = "holly"
+# The name's font: "classic" (Bricolage Grotesque) or "script" (Pacifico, SIL Open Font License).
+NAME_STYLES = {"classic": "Classic", "script": "Script"}
+NAME_FONTS = {
+    "classic": ("BricolageGrotesque-Bold.ttf", "Roboto-Black.ttf", "Roboto-Bold.ttf", "DejaVuSans-Bold.ttf"),
+    "script": ("Pacifico-Regular.ttf", "BricolageGrotesque-Bold.ttf", "Roboto-Bold.ttf", "DejaVuSans-Bold.ttf"),
+}
+FROM_FONTS = ("Figtree-SemiBold.ttf", "Roboto-Medium.ttf", "DejaVuSans.ttf")
+# The drawing is made this many times larger and scaled down, for smooth curves in 1 bit.
+_SUPERSAMPLE = 3
+
+
+class _Sketch:
+    """A greyscale drawing in label pixels, supersampled and turned into a mode-1 image at the end."""
+
+    def __init__(self, width: int, height: int):
+        self.width, self.height = width, height
+        self.image = Image.new("L", (width * _SUPERSAMPLE, height * _SUPERSAMPLE), 255)
+        self.draw = ImageDraw.Draw(self.image)
+
+    @staticmethod
+    def _s(value: float) -> float:
+        return value * _SUPERSAMPLE
+
+    def _points(self, points):
+        return [(self._s(x), self._s(y)) for x, y in points]
+
+    def polygon(self, points, fill: int = 0) -> None:
+        self.draw.polygon(self._points(points), fill=fill)
+
+    def circle(self, cx: float, cy: float, r: float, fill: int | None = 0, outline: int | None = None, width: float = 0) -> None:
+        box = (self._s(cx - r), self._s(cy - r), self._s(cx + r), self._s(cy + r))
+        self.draw.ellipse(box, fill=fill, outline=outline, width=round(self._s(width)))
+
+    def line(self, points, width: float, fill: int = 0) -> None:
+        """A polyline with round ends and joins."""
+        pts = self._points(points)
+        self.draw.line(pts, fill=fill, width=max(1, round(self._s(width))), joint="curve")
+        for x, y in (pts[0], pts[-1]):
+            r = self._s(width) / 2
+            self.draw.ellipse((x - r, y - r, x + r, y + r), fill=fill)
+
+    def rect(self, box, radius: float = 0, fill: int | None = 0, outline: int | None = None, width: float = 0) -> None:
+        x0, y0, x1, y1 = (self._s(v) for v in box)
+        self.draw.rounded_rectangle((x0, y0, x1, y1), radius=self._s(radius), fill=fill, outline=outline, width=round(self._s(width)))
+
+    def font(self, names, size: float) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+        return _font_file(*names, size=max(1, round(self._s(size))))
+
+    def text(self, xy, text: str, font, fill: int = 0, anchor: str = "ms", spacing: float = 0) -> None:
+        x, y = self._s(xy[0]), self._s(xy[1])
+        if not spacing:
+            self.draw.text((x, y), text, font=font, fill=fill, anchor=anchor)
+            return
+        gap = self._s(spacing)
+        width = sum(font.getlength(c) for c in text) + gap * max(0, len(text) - 1)
+        x -= {"m": width / 2, "r": width}.get(anchor[0], 0)
+        for char in text:
+            self.draw.text((x, y), char, font=font, fill=fill, anchor="l" + anchor[1])
+            x += font.getlength(char) + gap
+
+    def finish(self) -> Image.Image:
+        small = self.image.resize((self.width, self.height), Image.Resampling.LANCZOS)
+        return small.point(lambda value: 0 if value < 128 else 255).convert("1")
+
+
+def _star(cx: float, cy: float, r: float, points: int = 5, inner: float = 0.45, turn: float = 0):
+    from math import cos, pi, sin
+    out = []
+    for i in range(points * 2):
+        radius = r if i % 2 == 0 else r * inner
+        angle = -pi / 2 + turn + i * pi / points
+        out.append((cx + radius * cos(angle), cy + radius * sin(angle)))
+    return out
+
+
+def _rotate(points, cx: float, cy: float, angle: float):
+    from math import cos, sin
+    c, s = cos(angle), sin(angle)
+    return [(cx + x * c - y * s, cy + x * s + y * c) for x, y in points]
+
+
+def _snowflake(sketch: _Sketch, cx: float, cy: float, r: float, width: float) -> None:
+    from math import cos, pi, sin
+    for k in range(6):
+        a = k * pi / 3 - pi / 2
+        tip = (cx + r * cos(a), cy + r * sin(a))
+        sketch.line([(cx, cy), tip], width)
+        for along, length in ((0.5, 0.32), (0.78, 0.2)):
+            bx, by = cx + r * along * cos(a), cy + r * along * sin(a)
+            for side in (-1, 1):
+                b = a + side * pi / 4
+                sketch.line([(bx, by), (bx + r * length * cos(b), by + r * length * sin(b))], width)
+
+
+def _holly_leaf(sketch: _Sketch, cx: float, cy: float, length: float, angle: float) -> None:
+    """A spiky holly leaf from its stem at (cx, cy), pointing at ``angle``."""
+    from math import pi, sin
+    half = length * 0.27
+    upper, lower = [], []
+    steps = 48
+    for i in range(steps + 1):
+        t = i / steps
+        # Scallops between four spikes on each side.
+        scallop = 1 - 0.42 * abs(sin(4 * pi * t)) ** 0.7
+        w = half * sin(pi * t) ** 0.8 * scallop
+        upper.append((t * length, -w))
+        lower.append((t * length, w))
+    shape = upper + lower[::-1]
+    sketch.polygon(_rotate(shape, cx, cy, angle))
+    # The white midrib.
+    sketch.line(_rotate([(length * 0.1, 0), (length * 0.8, 0)], cx, cy, angle), max(1.0, length * 0.035), fill=255)
+
+
+def _holly(sketch: _Sketch, cx: float, cy: float, size: float) -> None:
+    from math import pi
+    _holly_leaf(sketch, cx, cy, size, -pi * 0.8)
+    _holly_leaf(sketch, cx, cy, size, -pi * 0.3)
+    r = size * 0.13
+    for dx, dy in ((-0.08, 0.12), (0.12, 0.1), (0.02, -0.06)):
+        bx, by = cx + dx * size, cy + dy * size
+        sketch.circle(bx, by, r + size * 0.025, fill=255)
+        sketch.circle(bx, by, r)
+        sketch.circle(bx - r * 0.35, by - r * 0.35, r * 0.28, fill=255)
+
+
+def _tree(sketch: _Sketch, cx: float, top: float, height: float) -> None:
+    star_r = height * 0.09
+    body_top = top + star_r * 1.2
+    trunk_h = height * 0.1
+    body_h = height - (body_top - top) - trunk_h
+    tiers = 3
+    for i in range(tiers):
+        t_top = body_top + body_h * (i * 0.27)
+        t_bottom = body_top + body_h * (0.42 + i * 0.29)
+        half = height * (0.2 + i * 0.1)
+        sketch.polygon([(cx, t_top), (cx + half, t_bottom), (cx - half, t_bottom)])
+    trunk_w = height * 0.1
+    sketch.rect((cx - trunk_w / 2, top + height - trunk_h - 2, cx + trunk_w / 2, top + height))
+    sketch.polygon(_star(cx, top + star_r, star_r * 1.15, inner=0.47))
+    # Baubles and a garland of dots, white on the tree.
+    r = height * 0.035
+    for fx, fy in ((-0.06, 0.34), (0.1, 0.46), (-0.16, 0.62), (0.05, 0.66), (0.22, 0.8), (-0.08, 0.84), (-0.3, 0.82)):
+        sketch.circle(cx + fx * height, body_top + fy * body_h, r, fill=255)
+
+
+def _bauble(sketch: _Sketch, cx: float, cy: float, r: float, string_top: float, line_width: float) -> None:
+    cap_w, cap_h = r * 0.5, r * 0.32
+    sketch.line([(cx, string_top), (cx, cy - r - cap_h * 0.6)], line_width)
+    sketch.circle(cx, cy - r - cap_h * 0.9, r * 0.14, fill=None, outline=0, width=line_width)
+    sketch.rect((cx - cap_w / 2, cy - r - cap_h * 0.6, cx + cap_w / 2, cy - r + cap_h * 0.5), radius=cap_h * 0.2)
+    sketch.circle(cx, cy, r)
+    # Two white zigzag bands and a highlight.
+    for band in (-0.22, 0.28):
+        y = cy + band * r
+        # Inside the ball's outline, clear of its edge.
+        half = (r * r - (band * r) ** 2) ** 0.5 - r * 0.16
+        steps = 8
+        points = [(cx - half + 2 * half * i / steps, y + (r * 0.09 if i % 2 else -r * 0.09)) for i in range(steps + 1)]
+        sketch.line(points, r * 0.09, fill=255)
+    sketch.circle(cx - r * 0.45, cy - r * 0.52, r * 0.12, fill=255)
+
+
+def _fit_name(sketch: _Sketch, name: str, names, width: float, height: float, largest: float):
+    """The largest font (in label pixels) at which the name fits on at most two lines."""
+    size = max(MIN_TEXT_SIZE, round(min(largest, height)))
+    while size > MIN_TEXT_SIZE:
+        font = sketch.font(names, size)
+        lines = _wrap(name, font, sketch._s(width), False, DEFAULT_LANGUAGE)
+        if len(lines) <= 2 and all(font.getlength(line) <= sketch._s(width) for line in lines) and size * (1.0 + 0.95 * (len(lines) - 1)) <= height:
+            return size, lines
+        size -= 2
+    font = sketch.font(names, MIN_TEXT_SIZE)
+    lines = _wrap(name, font, sketch._s(width), True, DEFAULT_LANGUAGE)[:2]
+    lines[-1] = lines[-1] if font.getlength(lines[-1]) <= sketch._s(width) else _ellipsize(lines[-1], font, round(sketch._s(width)))
+    return MIN_TEXT_SIZE, lines
+
+
+def _shorten(text: str, font, room: float) -> str:
+    return text if font.getlength(text) <= room else _ellipsize(text, font, round(room))
+
+
+def _name_block(sketch: _Sketch, box, name: str, sender: str, style: str, unit: float) -> None:
+    """The name, with the sender's line under it, centred together in ``box``."""
+    x0, y0, x1, y1 = box
+    width, height = x1 - x0, y1 - y0
+    cx = (x0 + x1) / 2
+    small = max(MIN_TEXT_SIZE * 0.8, unit * 0.113)
+    from_font = sketch.font(FROM_FONTS, small)
+    from_text = _shorten(sender, from_font, sketch._s(width)) if sender else ""
+    from_h = small * 1.2 if from_text else 0
+    gap = unit * 0.05 if from_text else 0
+    script = style == "script"
+    names = NAME_FONTS.get(style, NAME_FONTS["classic"])
+    # Pacifico has tall ascenders and descenders: give it the same visual size in more room.
+    room = height - from_h - gap
+    size, lines = _fit_name(sketch, name, names, width, room / (1.35 if script else 1.0), unit * (0.4 if script else 0.46))
+    pitch = size * (1.25 if script else 0.95)
+    name_h = size * (1.25 if script else 0.82) + pitch * (len(lines) - 1)
+    y = y0 + (height - name_h - from_h - gap) / 2
+    font = sketch.font(names, size)
+    baseline = y + (size * 0.95 if script else size * 0.82)
+    for line in lines:
+        sketch.text((cx, baseline), line, font, anchor="ms")
+        baseline += pitch
+    if from_text:
+        sketch.text((cx, y + name_h + gap + small * 0.9), from_text, from_font, anchor="ms")
+
+def render_christmas(
+    *,
+    name: str,
+    sender: str = "",
+    design: str = DEFAULT_CHRISTMAS_DESIGN,
+    name_style: str = "classic",
+    label_size: str = DEFAULT_LABEL_SIZE,
+) -> Image.Image:
+    """A Christmas gift tag: ``name`` with ``sender`` under it, in one of CHRISTMAS_DESIGNS."""
+    size = LABEL_SIZES.get(label_size)
+    if size is None:
+        raise ValueError(f"Unknown label size: {label_size}")
+    if design not in CHRISTMAS_DESIGNS:
+        raise ValueError(f"Unknown Christmas design: {design}")
+    width, height = size.pixels
+    sketch = _Sketch(width, height)
+    # Drawings are sized by the label's height, kept narrow enough to leave room for the name.
+    unit = min(height, width / 1.8)
+    edge = mm(1.6)
+    line = max(2.0, unit * 0.018)
+    name, sender = (str(value or "").strip() for value in (name, sender))
+
+    if design == "holly":
+        sketch.rect((edge, edge, width - edge, height - edge), radius=unit * 0.08, fill=None, outline=0, width=line * 1.2)
+        side = unit * 0.3
+        hole_x = edge + side * 0.42
+        # The punched hole with its reinforcement ring.
+        sketch.circle(hole_x, height / 2, unit * 0.1)
+        sketch.circle(hole_x, height / 2, unit * 0.05, fill=255)
+        _holly(sketch, width - edge - unit * 0.14, edge + unit * 0.22, unit * 0.23)
+        box = (edge + side, edge + unit * 0.06, width - edge - unit * 0.36, height - edge - unit * 0.06)
+    elif design == "snow":
+        side = unit * 0.42
+        for flip in (1, -1):
+            ox = edge if flip == 1 else width - edge
+            for fx, fy, fr in ((0.2, 0.52, 0.17), (0.34, 0.2, 0.08), (0.32, 0.82, 0.07), (0.08, 0.16, 0.05), (0.1, 0.86, 0.045)):
+                _snowflake(sketch, ox + flip * fx * unit, fy * height, fr * unit, max(1.6, line * (0.9 if fr > 0.1 else 0.7)))
+            for fx, fy in ((0.36, 0.5), (0.06, 0.38), (0.24, 0.94)):
+                sketch.circle(ox + flip * fx * unit, fy * height, unit * 0.014)
+        box = (edge + side, edge + unit * 0.04, width - edge - side, height - edge - unit * 0.04)
+    elif design == "tree":
+        side = unit * 0.62
+        _tree(sketch, edge + side * 0.48, edge + unit * 0.05, height - 2 * edge - unit * 0.1)
+        for fx, fy in ((0.92, 0.14), (0.85, 0.82), (0.08, 0.9)):
+            sketch.polygon(_star(edge + fx * side if fx < 0.5 else width - edge - (1 - fx) * side * 0.6, fy * height, unit * 0.035))
+        box = (edge + side, edge + unit * 0.04, width - edge - unit * 0.12, height - edge - unit * 0.04)
+    elif design == "bauble":
+        side = unit * 0.56
+        r = unit * 0.2
+        _bauble(sketch, width - edge - side * 0.5, height * 0.58, r, 0, line)
+        _bauble(sketch, width - edge - side * 0.12, height * 0.34, r * 0.5, 0, line * 0.8)
+        sketch.polygon(_star(width - edge - side * 0.7, height * 0.13, unit * 0.04))
+        box = (edge + unit * 0.12, edge + unit * 0.04, width - edge - side, height - edge - unit * 0.04)
+    else:  # banner
+        band = unit * 0.2
+        sketch.rect((edge, edge, width - edge, edge + band), radius=unit * 0.06)
+        count = max(3, int((width - 2 * edge) / (unit * 0.2)) | 1)
+        step = (width - 2 * edge - unit * 0.2) / count
+        for i in range(count):
+            r = unit * (0.055 if i % 2 == 0 else 0.032)
+            sketch.polygon(_star(edge + unit * 0.1 + step * (i + 0.5), edge + band / 2, r), fill=255)
+        # A row of small trees along the bottom.
+        count = max(3, int((width - 2 * edge) / (unit * 0.16)))
+        step = (width - 2 * edge) / count
+        for i in range(count):
+            x = edge + step * (i + 0.5)
+            h = unit * (0.09 if i % 2 else 0.065)
+            sketch.polygon([(x, height - edge - h), (x + h * 0.42, height - edge), (x - h * 0.42, height - edge)])
+        box = (edge + unit * 0.08, edge + band + unit * 0.01, width - edge - unit * 0.08, height - edge - unit * 0.1)
+
+    _name_block(sketch, box, name, sender, name_style, unit)
+    return sketch.finish()
+
+
 def _number(value, default: float) -> float:
     try:
         return float(value)
@@ -713,7 +1005,34 @@ def _number(value, default: float) -> float:
         return default
 
 
+# Most names printed in one go, so a pasted document can't start a run of hundreds of labels.
+MAX_NAMES = 100
+
+
+def christmas_names(request: dict) -> list[str]:
+    """The names to print: ``names`` (a list, or one per line) or else the single ``name``."""
+    names = request.get("names")
+    if isinstance(names, str):
+        names = names.splitlines()
+    names = [str(name).strip() for name in names or [] if str(name).strip()]
+    if not names and str(request.get("name") or "").strip():
+        names = [str(request["name"]).strip()]
+    if len(names) > MAX_NAMES:
+        raise ValueError(f"At most {MAX_NAMES} names at a time")
+    return names
+
+
 def render_request(request: dict) -> Image.Image:
+    if request.get("layout") == "christmas":
+        # The preview shows ``name``; printing renders each of ``names`` in turn.
+        name = str(request.get("name") or "").strip() or next(iter(christmas_names(request)), "")
+        return render_christmas(
+            name=name,
+            sender=str(request.get("sender") or ""),
+            design=request.get("design") or DEFAULT_CHRISTMAS_DESIGN,
+            name_style=request.get("name_style") if request.get("name_style") in NAME_STYLES else "classic",
+            label_size=request.get("label_size") or DEFAULT_LABEL_SIZE,
+        )
     if request.get("layout") == "tagged":
         return render_tagged(
             title=str(request.get("title") or request.get("text") or ""),

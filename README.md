@@ -20,6 +20,7 @@ Label Studio is a Home Assistant app for DYMO LabelWriter printers. Design label
 - **Label designer** with a live preview, five fonts, and text that wraps, hyphenates and resizes to fit the label.
 - **Icons, emoji and QR codes**: search all Material Design Icons, place the image left, right, above or below the text.
 - **Dynamic labels**: dates filled in when printing, and Home Assistant templates such as `{{ now().strftime('%d-%m') }}` or `{{ states('sensor.freezer_temperature') }}`.
+- **Christmas labels**: paste a list of names and print a gift tag for each, in one of five drawn designs.
 - **Print buttons in Home Assistant**: every template becomes a button entity (through MQTT discovery), ready for dashboards and automations.
 - **Every LabelWriter 400/450 label size**, with favourites and per-label print corrections.
 - **Network printer** (optional): share the LabelWriter with your computers and phones over Bonjour/AirPrint.

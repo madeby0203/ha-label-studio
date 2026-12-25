@@ -249,6 +249,18 @@ dialog .subheader{margin-top:24px}
 .offsets input:focus{outline:0;border-bottom:2px solid var(--primary)}
 .check.disabled{opacity:.5;cursor:default}
 
+/* Mode switch and Christmas labels */
+.mode-switch{align-self:flex-start;background:var(--card)}
+.design-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.design-tile{font:inherit;font-size:13px;color:var(--text);background:var(--card);border:1px solid var(--divider);border-radius:10px;
+  padding:8px;cursor:pointer;display:flex;flex-direction:column;align-items:stretch;gap:6px;text-align:center}
+.design-tile:hover{border-color:var(--primary)}
+.design-tile img{display:block;width:100%;aspect-ratio:675/375;object-fit:contain;background:#fff;border-radius:4px}
+.design-tile.selected{border:2px solid var(--primary);padding:7px;background:var(--primary-soft);color:var(--primary);font-weight:500}
+.stepper{display:flex;align-items:center;justify-content:center;gap:4px;margin-top:8px;color:var(--text-2)}
+.stepper .icon-button{width:36px;height:36px;font-size:20px;color:var(--text)}
+#name-position{min-width:160px;text-align:center;font-variant-numeric:tabular-nums}
+
 /* Toast, like ha-toast */
 .toast{position:fixed;left:50%;bottom:16px;transform:translate(-50%,calc(100% + 32px));background:#323232;color:#fff;
   padding:14px 16px;border-radius:4px;box-shadow:0 3px 5px -1px rgba(0,0,0,.2),0 6px 10px rgba(0,0,0,.14);
@@ -267,7 +279,29 @@ dialog .subheader{margin-top:24px}
 
 <main class="page">
   <div class="column">
-    <section class="card">
+    <div class="segmented mode-switch" role="group" aria-label="Kind of label">
+      <button type="button" data-mode="label"><span class="mdi" data-mdi="label-outline"></span>Label</button>
+      <button type="button" data-mode="christmas"><span class="mdi" data-mdi="pine-tree"></span>Christmas</button>
+    </div>
+
+    <section class="card" id="christmas-card" hidden>
+      <div class="card-header">Christmas labels</div>
+      <div class="card-content">
+        <label class="field"><span class="label">Names</span><textarea id="xmas_names" placeholder="One name per line; every name gets its own label"></textarea></label>
+        <p class="hint" id="xmas_count"></p>
+        <div class="row">
+          <label class="field"><span class="label">From (optional)</span><input id="xmas_sender" autocomplete="off" placeholder="e.g. Van Thom &amp; Lisa"></label>
+          <label class="field select"><span class="label">Name style</span><select id="xmas_style">{% for id, name in name_styles.items() %}<option value="{{ id }}">{{ name }}</option>{% endfor %}</select></label>
+        </div>
+        <div class="section">
+          <div class="subheader">Design</div>
+          <div class="design-grid" id="design-grid"></div>
+          <input type="hidden" id="xmas_design" value="holly">
+        </div>
+      </div>
+    </section>
+
+    <section class="card" id="label-card">
       <div class="card-header">Label</div>
       <div class="card-content">
         <label class="field"><span class="label">Text</span><textarea id="text" placeholder="One line per row; long lines wrap automatically"></textarea></label>
@@ -345,6 +379,11 @@ dialog .subheader{margin-top:24px}
       <div class="card-header">Preview</div>
       <div class="card-content">
         <div class="stage"><img id="preview" alt="Label preview"></div>
+        <div class="stepper" id="name-stepper" hidden>
+          <button class="icon-button" type="button" aria-label="Previous name" onclick="stepName(-1)"><span class="mdi">&#xF0141;</span></button>
+          <span id="name-position"></span>
+          <button class="icon-button" type="button" aria-label="Next name" onclick="stepName(1)"><span class="mdi">&#xF0142;</span></button>
+        </div>
         <p class="preview-error" id="preview-error"></p>
         <div class="row" style="grid-template-columns:1fr 96px">
           <label class="field select"><span class="label">Label size</span><select id="label_size"></select></label>
@@ -428,6 +467,10 @@ const FIELD_DEFAULTS = {text_size: '0', icon_size: '100', language: '{{ default_
 const settingFields = ['backend', 'device', 'cups_printer'];
 const EMOJI = ['🥛', '🧀', '🍎', '🥕', '🍝', '🥫', '🧂', '☕', '🍷', '❄️', '🔋', '💊', '🧦', '🎄', '📦', '⚠️'];
 const $ = id => document.getElementById(id);
+// A list of [id, title] pairs: a JSON object would come out sorted by id.
+const CHRISTMAS_DESIGNS = {{ christmas_designs.items()|list|tojson }};
+const xmasFields = ['xmas_names', 'xmas_sender', 'xmas_style', 'xmas_design'];
+let mode = 'label', nameIndex = 0;
 const settingsDialog = $('settings');
 let settings = {favorite_labels: [], default_label: ''};
 
@@ -435,7 +478,17 @@ function dateValue() {
   const mode = $('date_mode').value;
   return mode === 'fixed' ? $('date_fixed').value : mode;
 }
+function christmasNames() {
+  return $('xmas_names').value.split('\n').map(name => name.trim()).filter(Boolean);
+}
+function christmasValue(name) {
+  const names = christmasNames();
+  nameIndex = Math.min(nameIndex, Math.max(0, names.length - 1));
+  return {layout: 'christmas', design: $('xmas_design').value, names, name: name ?? (names[nameIndex] || 'Name'),
+    sender: $('xmas_sender').value, name_style: $('xmas_style').value, label_size: $('label_size').value, copies: $('copies').value};
+}
 function value() {
+  if (mode === 'christmas') return christmasValue();
   const label = {...Object.fromEntries(fields.map(id => [id, $(id).value])), date: dateValue()};
   // Only the chosen image is part of the label.
   if (label.graphic !== 'icon') label.icon = '';
@@ -482,6 +535,77 @@ async function refresh() {
 }
 function queueRefresh() { clearTimeout(previewTimer); previewTimer = setTimeout(refresh, 250); }
 [...fields, 'date_mode', 'date_fixed'].forEach(id => $(id).addEventListener('input', queueRefresh));
+
+// Christmas labels: a list of names, one label each, in one of a few designs.
+
+function setMode(next) {
+  mode = next;
+  document.querySelectorAll('[data-mode]').forEach(button => button.classList.toggle('active', button.dataset.mode === mode));
+  $('label-card').hidden = mode !== 'label';
+  $('christmas-card').hidden = mode !== 'christmas';
+  updateNames();
+  if (mode === 'christmas') queueThumbnails();
+  queueRefresh();
+}
+document.querySelectorAll('[data-mode]').forEach(button => button.addEventListener('click', () => setMode(button.dataset.mode)));
+
+function updateNames() {
+  const names = christmasNames();
+  nameIndex = Math.min(nameIndex, Math.max(0, names.length - 1));
+  const christmas = mode === 'christmas';
+  $('xmas_count').textContent = names.length ? `${names.length} ${names.length === 1 ? 'label' : 'labels'}, one per name` : 'Type a name on each line.';
+  $('name-stepper').hidden = !christmas || names.length < 2;
+  $('name-position').textContent = names.length ? `${names[nameIndex]} · ${nameIndex + 1} of ${names.length}` : '';
+  $('print-btn').lastElementChild.textContent = christmas && names.length > 1 ? `Print ${names.length} labels` : 'Print';
+}
+
+function stepName(step) {
+  const count = christmasNames().length;
+  if (!count) return;
+  nameIndex = (nameIndex + step + count) % count;
+  updateNames();
+  refresh();
+}
+
+function setDesign(design) {
+  $('xmas_design').value = design;
+  document.querySelectorAll('.design-tile').forEach(tile => tile.classList.toggle('selected', tile.dataset.design === design));
+  refresh();
+}
+
+$('design-grid').replaceChildren(...CHRISTMAS_DESIGNS.map(([id, title]) => {
+  const tile = document.createElement('button');
+  tile.type = 'button';
+  tile.className = 'design-tile' + (id === $('xmas_design').value ? ' selected' : '');
+  tile.dataset.design = id;
+  const img = document.createElement('img');
+  img.alt = '';
+  tile.append(img, title);
+  tile.onclick = () => setDesign(id);
+  return tile;
+}));
+
+// Each design tile shows the current first name, so the choice is made on the real label.
+let thumbTimer, thumbSeq = 0;
+async function renderThumbnails() {
+  const seq = ++thumbSeq;
+  const name = christmasNames()[0] || 'Name';
+  await Promise.all([...document.querySelectorAll('.design-tile')].map(async tile => {
+    const r = await post('api/preview', {...christmasValue(name), design: tile.dataset.design});
+    if (!r.ok || seq !== thumbSeq) return;
+    const img = tile.querySelector('img');
+    if (img.src) URL.revokeObjectURL(img.src);
+    img.src = URL.createObjectURL(await r.blob());
+  }));
+}
+function queueThumbnails() { clearTimeout(thumbTimer); thumbTimer = setTimeout(renderThumbnails, 400); }
+
+xmasFields.forEach(id => $(id).addEventListener('input', () => {
+  updateNames();
+  queueRefresh();
+  if (id !== 'xmas_design') queueThumbnails();
+}));
+$('label_size').addEventListener('input', () => { if (mode === 'christmas') queueThumbnails(); });
 
 // Home Assistant template examples insert themselves at the cursor.
 document.querySelectorAll('.example').forEach(button => button.addEventListener('click', () => {
@@ -596,6 +720,7 @@ async function loadIcons() {
     document.fonts.add(await face.load());
   } catch (e) { /* tiles fall back to the icon names in their tooltips */ }
   setIcon($('icon').value);
+  document.querySelectorAll('[data-mdi]').forEach(el => { const code = mdi[el.dataset.mdi]; if (code) el.textContent = String.fromCodePoint(code); });
 }
 
 // Sliders and date
@@ -624,6 +749,7 @@ function setDate(date) {
 // Printing
 
 async function printLabel() {
+  if (mode === 'christmas' && !christmasNames().length) return toast('Type at least one name', true);
   const btn = $('print-btn');
   const label = btn.lastElementChild;
   btn.disabled = true; label.textContent = 'Printing…';
@@ -634,7 +760,7 @@ async function printLabel() {
   } catch (e) {
     toast('Print failed: ' + e.message, true);
   } finally {
-    btn.disabled = false; label.textContent = 'Print';
+    btn.disabled = false; updateNames();
   }
 }
 
@@ -649,7 +775,10 @@ async function confirmSaveTemplate(event) {
   event.preventDefault();
   const name = $('template-name').value.trim();
   if (!name) return;
-  const r = await post('api/templates', {name, ...value()});
+  const label = value();
+  // A Christmas template keeps its list of names; "name" is the template's own.
+  if (label.layout === 'christmas') delete label.name;
+  const r = await post('api/templates', {...label, name});
   toast(r.ok ? 'Template saved' : 'Could not save template', !r.ok);
   if (!r.ok) return;
   $('template-dialog').close();
@@ -663,6 +792,19 @@ async function deleteTemplate(name) {
 }
 
 function loadTemplate(t) {
+  if (t.layout === 'christmas') {
+    const names = Array.isArray(t.names) ? t.names.join('\n') : (t.names || t.name || '');
+    $('xmas_names').value = names;
+    $('xmas_sender').value = t.sender || '';
+    $('xmas_style').value = t.name_style || 'classic';
+    $('copies').value = t.copies || 1;
+    setLabelSize(t.label_size);
+    nameIndex = 0;
+    setMode('christmas');
+    setDesign(t.design || 'holly');
+    return;
+  }
+  if (mode !== 'label') setMode('label');
   fields.forEach(id => {
     if (id === 'label_size') return;
     const v = t[id] ?? FIELD_DEFAULTS[id];
@@ -831,6 +973,7 @@ async function saveSettings(event) {
   renderTemplates(r.ok ? await r.json() : []);
 })();
 setGraphic('');
+setMode('label');
 loadSettings().then(loadIcons);
 toggleDate();
 showSizes();

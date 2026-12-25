@@ -42,6 +42,16 @@ Text and QR codes can contain [Home Assistant templates](https://www.home-assist
 
 Click **Use Home Assistant templates** under the text field for these examples.
 
+## Christmas labels
+
+Switch to **Christmas** at the top of the page to make gift tags. Type the names, one per line, and every name gets its own label; **Print** prints them all at once (up to 100). Use the arrows under the preview to check each name.
+
+- **From** adds an optional smaller line under the name, such as *Van Thom & Lisa*.
+- **Name style**: *Classic* (Bricolage Grotesque) or *Script* (Pacifico, a handwritten font, included under the SIL Open Font License).
+- **Design**: a gift tag with holly, snowflakes, a Christmas tree, baubles or a festive banner. Each tile shows your first name, so you see the real label.
+
+Long names are made smaller and wrapped over two lines. **Copies** prints that many of each name. Saving as a template keeps the list of names, so a Home Assistant button prints the whole list.
+
 ## Label sizes, favourites and print corrections
 
 All 55 labels of DYMO's LabelWriter 400/450 driver are available. Under **Printer settings → Label sizes**:
@@ -132,6 +142,29 @@ For labels made by other apps, such as inventory labels, `"layout": "tagged"` pr
 | `invert` | `true` prints white on black; the QR code keeps a white background so it still scans. |
 
 The title uses Bricolage Grotesque, the tag and subtitle Figtree (both included, SIL Open Font License); the code uses DejaVu Sans Mono. Other fields of the standard layout are ignored.
+
+### The Christmas layout
+
+`"layout": "christmas"` prints the Christmas labels; with `names` it prints one label per name.
+
+```json
+{
+  "layout": "christmas",
+  "names": ["Oma", "Opa", "Sophie"],
+  "sender": "Van Thom & Lisa",
+  "design": "holly",
+  "name_style": "script",
+  "label_size": "11354"
+}
+```
+
+| Field | Values |
+|---|---|
+| `names` | A list of names, or one text with a name on each line. At most 100. |
+| `name` | A single name, used when `names` is missing. |
+| `sender` | An optional line under the name. Home Assistant templates allowed. |
+| `design` | `holly`, `snow`, `tree`, `bauble` or `banner`. |
+| `name_style` | `classic` or `script`. |
 
 ## Network printer
 
