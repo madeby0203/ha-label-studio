@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0
+
+- Christmas labels: switch to **Christmas**, type a list of names and print a gift tag for each, with an optional "from" line. Five designs (gift tag with holly, snowflakes, Christmas tree, baubles, festive banner) and a classic or script name.
+- The `christmas` layout for automations, with `names` to print one label per name.
+- Pacifico is included as the script font for names (SIL Open Font License).
+
 ## 1.1.1
 
 - The tagged layout's title is set in Bricolage Grotesque Bold, as in the design (was Figtree Black).

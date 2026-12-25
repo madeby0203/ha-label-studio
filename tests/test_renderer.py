@@ -181,3 +181,38 @@ def test_tagged_layout_fits_other_label_sizes():
     for label_id in ("99010", "11354", "30252"):
         image = _tagged(label_size=label_id)
         assert image.size == label_renderer.LABEL_SIZES[label_id].pixels
+
+
+@pytest.mark.parametrize("design", sorted(label_renderer.CHRISTMAS_DESIGNS))
+@pytest.mark.parametrize("label_size", sorted(label_renderer.LABEL_SIZES))
+def test_christmas_designs_render_on_every_label(design, label_size):
+    image = label_renderer.render_christmas(name="Opa & Oma Jansen", sender="Van Thom & Lisa", design=design, label_size=label_size)
+    assert image.mode == "1"
+    assert image.size == label_renderer.LABEL_SIZES[label_size].pixels
+    assert len(image.getcolors()) == 2
+
+
+@pytest.mark.parametrize("name_style", sorted(label_renderer.NAME_STYLES))
+@pytest.mark.parametrize("name", ["", "Oma", "Supercalifragilisticexpialidociousandevenlongerwordthatcannotfit", "name " * 200])
+def test_christmas_names_of_any_length_render(name, name_style):
+    image = label_renderer.render_christmas(name=name, name_style=name_style)
+    assert image.size == label_renderer.LABEL_SIZES["11354"].pixels
+
+
+def test_unknown_christmas_design_is_rejected():
+    with pytest.raises(ValueError, match="Unknown Christmas design"):
+        label_renderer.render_christmas(name="Oma", design="unknown")
+
+
+def test_christmas_names_come_from_a_list_or_lines():
+    assert label_renderer.christmas_names({"names": "Oma\n\n  Opa \n"}) == ["Oma", "Opa"]
+    assert label_renderer.christmas_names({"names": ["Oma", " ", "Daan"]}) == ["Oma", "Daan"]
+    assert label_renderer.christmas_names({"name": "Sophie"}) == ["Sophie"]
+    assert label_renderer.christmas_names({}) == []
+    with pytest.raises(ValueError, match="At most"):
+        label_renderer.christmas_names({"names": ["x"] * (label_renderer.MAX_NAMES + 1)})
+
+
+def test_christmas_preview_shows_the_chosen_name():
+    request = {"layout": "christmas", "names": ["Oma", "Opa"], "name": "Opa", "design": "snow"}
+    assert label_renderer.render_request(request).tobytes() == label_renderer.render_christmas(name="Opa", design="snow").tobytes()

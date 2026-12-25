@@ -156,3 +156,26 @@ def test_network_printer_is_off_by_default_and_never_shared_through_cups(app_mod
             break
         time.sleep(0.01)
     assert started and started[0][1] == ["11354"]
+
+
+def test_christmas_print_makes_one_label_per_name(app_module):
+    client = app_module.app.test_client()
+    response = client.post("/api/print", json={"layout": "christmas", "names": ["Oma", "Opa", "Daan"], "name": "Opa", "copies": 2})
+    assert response.json == {"ok": True, "message": "3 labels sent to printer"}
+    assert [copies for _, copies, _ in app_module.printed] == [2, 2, 2]
+    assert len({image.tobytes() for image, _, _ in app_module.printed}) == 3
+
+
+def test_christmas_print_without_names_is_refused(app_module):
+    response = app_module.app.test_client().post("/api/print", json={"layout": "christmas", "names": []})
+    assert response.status_code == 500
+    assert response.json["message"] == "Add at least one name"
+    assert app_module.printed == []
+
+
+def test_christmas_template_prints_its_names(app_module):
+    client = app_module.app.test_client()
+    client.post("/api/templates", json={"name": "Kerst", "layout": "christmas", "names": ["Oma", "Opa"], "design": "tree"})
+    response = client.post("/api/templates/Kerst/print", json={})
+    assert response.json == {"ok": True, "message": "Printed Kerst"}
+    assert len(app_module.printed) == 2

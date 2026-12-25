@@ -13,7 +13,7 @@ from flask import Flask, abort, jsonify, render_template, request, send_file
 
 import ha
 import print_server
-from label_renderer import DATE_FORMATS, shift_image, DEFAULT_FAVORITES, DEFAULT_LANGUAGE, DEFAULT_LABEL_SIZE, GAP_MM, MARGIN_MM, HYPHENATION_LANGUAGES, LABEL_SIZES, available_fonts, find_font_file, home_icons, mdi_icons, render_request
+from label_renderer import CHRISTMAS_DESIGNS, DATE_FORMATS, NAME_STYLES, shift_image, DEFAULT_FAVORITES, DEFAULT_LANGUAGE, DEFAULT_LABEL_SIZE, GAP_MM, MARGIN_MM, HYPHENATION_LANGUAGES, LABEL_SIZES, available_fonts, christmas_names, find_font_file, home_icons, mdi_icons, render_request
 from mqtt_bridge import MqttBridge
 from printer import CupsPrinter, PrinterError, make_printer
 
@@ -103,22 +103,33 @@ def print_request(payload: dict) -> str:
             raise ValueError(f"Unknown template: {name}")
         # Fields sent along with the template name override the saved ones.
         payload = {**template, **{key: value for key, value in payload.items() if key != "template"}}
-    image = render_request(ha.resolve_templates(payload))
+    payload = ha.resolve_templates(payload)
+    if payload.get("layout") == "christmas":
+        # One label per name, each rendered before anything prints so a bad name stops the whole run.
+        names = christmas_names(payload)
+        if not names:
+            raise ValueError("Add at least one name")
+        images = [render_request({**payload, "name": each}) for each in names]
+    else:
+        images = [render_request(payload)]
     settings = _settings()
     copies = int(payload.get("copies") or 1)
     label_size = payload.get("label_size") or DEFAULT_LABEL_SIZE
     rotate = LABEL_SIZES[label_size].feeds_along_width
     # Correct for where this printer puts this label type; the preview stays as designed.
     offset = settings["label_offsets"].get(label_size) or {}
-    image = shift_image(image, offset.get("x", 0), offset.get("y", 0))
+    images = [shift_image(image, offset.get("x", 0), offset.get("y", 0)) for image in images]
     with _print_lock:
-        try:
-            make_printer(settings).print_image(image, copies, rotate)
-        except PrinterError:
-            if settings.get("backend", "direct") != "direct" or not settings.get("fallback_cups", False):
-                raise
-            CupsPrinter(settings.get("cups_printer", "DYMO")).print_image(image, copies, rotate)
-    return f"Printed {name}" if name else "Label sent to printer"
+        for image in images:
+            try:
+                make_printer(settings).print_image(image, copies, rotate)
+            except PrinterError:
+                if settings.get("backend", "direct") != "direct" or not settings.get("fallback_cups", False):
+                    raise
+                CupsPrinter(settings.get("cups_printer", "DYMO")).print_image(image, copies, rotate)
+    if name:
+        return f"Printed {name}"
+    return f"{len(images)} labels sent to printer" if len(images) > 1 else "Label sent to printer"
 
 
 @app.before_request
@@ -146,6 +157,8 @@ def index():
         default_language=DEFAULT_LANGUAGE,
         margin=MARGIN_MM,
         gap=GAP_MM,
+        christmas_designs=CHRISTMAS_DESIGNS,
+        name_styles=NAME_STYLES,
     )
 
 
